@@ -167,3 +167,13 @@ Latency = Metal frame start → on screen, p50 while turning.
   60 Hz, 126 at 120, 252 at 240; total motion is kept). At 60 Hz the frame rate is 120 but the camera moves ~60 times a
   second. This is outside Wine and TF2.
 * Not active with the Steam Overlay launch option.
+
+## Direct USB aiming
+
+Standard (AppKit) remains the default. To try the alternative, select **Game → Aim input → Direct USB (IOHID)**, then **Setup → Request access**. Allow **tf2mt Session** under System Settings → Privacy & Security → Input Monitoring. Run setup also requests access when Direct USB is selected. Play checks access without prompting. If denied, enable access or select Standard.
+
+The helper requests permission because it starts Wine. Direct USB reads relative X and Y values from USB mice, including USB receivers, during aiming. It combines pending axis changes on the main queue and hands them to the existing Wine relative motion handler. Buttons, scrolling and menu movement keep their existing paths. There is no automatic switching during play. A disconnected receiver, Bluetooth mouse or trackpad cannot drive Direct USB aim. Select Standard and relaunch to use those devices.
+
+The standalone library and the Metal renderer share one hook. As with relative mode, Steam Overlay launches are unsupported. For script launches use TF2MT_RAWMOUSE=1 only after granting the responsible app access. The default is off. Check logs/relmouse.log for "USB HID motion active" or the equivalent in the renderer log.
+
+Run make test-rawmouse to test conversion, mode selection and discarded motion across focus changes. Demo playback cannot measure live mouse latency. To test manually, start with Standard, switch to Direct USB, verify a single movement while aiming, then check dragging, menu clicks, scrolling and app switching. Verify that Play with permission denied stops before starting TF2 and that Standard still works.

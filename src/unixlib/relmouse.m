@@ -69,6 +69,9 @@ static BOOL ivar_bool(id obj, Ivar iv) { return *(BOOL *)((char *)(__bridge void
 static void set_ivar_bool(id obj, Ivar iv, BOOL v) { *(BOOL *)((char *)(__bridge void *)obj + ivar_getOffset(iv)) = v; }
 static BOOL hidden_and_active(id ctl) { return ivar_bool(ctl, g_iv_wants_hidden) && [NSApp isActive]; }
 
+static void deliver_move(id self, SEL cmd, NSEvent *event);
+#include "rawmouse.h"
+
 static BOOL warp(CGPoint p)
 {
 #pragma clang diagnostic push
@@ -85,6 +88,8 @@ static void leave(id ctl, const char *why)
     if (!g_rel) return;
     CGAssociateMouseAndMouseCursorPosition(true);
     g_rel = NO;
+    raw_reset(0);
+    if (raw_batches) tf2mt_log("rawmouse: %llu batches total\n", raw_batches);
     g_same_sets = 0;
     // the next move is sent as an absolute position, which re-syncs Windows' cursor with the real one
     if (g_iv_force_abs) set_ivar_bool(ctl, g_iv_force_abs, YES);
@@ -95,6 +100,8 @@ static BOOL enter(CGPoint at)
 {
     if (CGAssociateMouseAndMouseCursorPosition(false) != kCGErrorSuccess) { tf2mt_log("relmouse: disassociate failed\n"); return NO; }
     if (!warp(at)) { CGAssociateMouseAndMouseCursorPosition(true); return NO; }
+    raw_open();
+    raw_reset(CACurrentMediaTime());
     g_rel = YES; g_park = at; g_entries++;
     tf2mt_log("relmouse: on (cursor parked at %.0f,%.0f), entry %llu\n", at.x, at.y, g_entries);
     return YES;
@@ -103,6 +110,12 @@ static BOOL enter(CGPoint at)
 static void hook_handle_mouse_move(id self, SEL cmd, NSEvent *event)
 {
     if (g_rel && !hidden_and_active(self)) leave(self, "cursor shown or app inactive");
+    if (raw_suppress()) return;
+    deliver_move(self, cmd, event);
+}
+
+static void deliver_move(id self, SEL cmd, NSEvent *event)
+{
     NSMutableData *rects = g_rel ? object_getIvar(self, g_iv_screen_rects) : nil;
     if (!rects) { orig_handle_mouse_move(self, cmd, event); return; }
     // Wine decides absolute vs relative after making sure the screen cache is valid; with it valid and the rect list

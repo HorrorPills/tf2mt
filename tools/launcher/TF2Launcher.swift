@@ -409,6 +409,16 @@ final class Launcher: ObservableObject {
 
     // MARK: setup
 
+    private static let permissionHelp = "Allow tf2mt Session in System Settings → Privacy & Security → Input Monitoring, or choose Standard aim input."
+
+    func requestInputMonitoring() {
+        guard SessionRunner.available, SessionRunner.run(["--request-input-monitoring"], onExit: { code in
+            Task { @MainActor in
+                self.message = code == 0 ? "Input Monitoring is enabled." : Self.permissionHelp
+            }
+        }) else { message = "Could not start tf2mt Session."; return }
+    }
+
     func runSetup(runtimeFile: String? = nil) {
         Session.ensureHelper()
         guard !setupRunning else { return }
@@ -417,7 +427,8 @@ final class Launcher: ObservableObject {
         var args = ["/bin/bash", Paths.script("setup.sh")]
         if let runtimeFile { args += ["--runtime", runtimeFile] }
         // own session (spawnDetached): Steam started by setup must survive the launcher quitting
-        let started = SessionRunner.run(Array(args.dropFirst()), env: scriptEnv(), onOutput: { line in
+        let setupEnv = scriptEnv(["TF2MT_RAWMOUSE": UserDefaults.standard.bool(forKey: "directMouse") ? "1" : "0"])
+        let started = SessionRunner.run(Array(args.dropFirst()), env: setupEnv, onOutput: { line in
             Task { @MainActor in self.setupLog.append(line) }
         }, onExit: { code in
             Task { @MainActor in
@@ -505,16 +516,18 @@ final class Launcher: ObservableObject {
         }
     }
 
-    func play(pacing: Pacing, hud: Bool, friendsOffline: Bool, metalRenderer: Bool, frameLog: Bool, steamOverlay: Bool, rubikon: Bool, micUID: String, extraArgs: String) {
+    func play(pacing: Pacing, hud: Bool, friendsOffline: Bool, metalRenderer: Bool, directMouse: Bool, frameLog: Bool, steamOverlay: Bool, rubikon: Bool, micUID: String, extraArgs: String) {
         guard !launching, !tf2Running else { return }
         refreshChecks()
         guard readyToPlay else { message = "Setup incomplete — see the Setup tab."; return }
+        if directMouse && !SessionRunner.available { message = "Direct USB requires tf2mt Session."; return }
         launching = true
         Session.ensureHelper()
         message = steam == .online ? "Starting Team Fortress 2…" : "Starting Steam — waiting for login…"
         var extra = ["DXVK_CONFIG_FILE": pacing.dxvkConfig, "TF2_FRIENDS_ONLINE": friendsOffline ? "0" : "1"]
         if hud { extra["MTL_HUD_ENABLED"] = "1" }
         extra["TF2_RENDERER"] = metalRenderer ? "tf2mt" : "dxvk"
+        extra["TF2MT_RAWMOUSE"] = directMouse ? "1" : "0"
         extra["TF2_FRAMELOG"] = frameLog ? "1" : "0"
         extra["TF2_STEAM_OVERLAY"] = steamOverlay ? "1" : "0"
         extra["TF2_RUBIKON"] = rubikon ? "1" : "0"   // -rubikon (Valve's experimental Source 2 physics)
@@ -535,7 +548,8 @@ final class Launcher: ObservableObject {
             }
             await MainActor.run {
                 self.launching = false
-                self.message = r.status == 0 ? "Have fun!" : "Launch failed — open Logs for details."
+                self.message = r.status == 77 && directMouse ? Self.permissionHelp :
+                    (r.status == 0 ? "Have fun!" : "Launch failed — open Logs for details.")
                 self.refresh(); self.refreshComfig()
             }
         }
@@ -950,6 +964,7 @@ struct ContentView: View {
     @AppStorage("pacing") private var pacingRaw = Pacing.vsync.raw
     @AppStorage("metalHUD") private var metalHUD = false
     @AppStorage("friendsOffline") private var friendsOffline = true
+    @AppStorage("directMouse") private var directMouse = false
     @AppStorage("metalRenderer") private var metalRenderer = true
     @AppStorage("frameLog") private var frameLog = false
     @AppStorage("steamOverlay") private var steamOverlay = false
@@ -1137,6 +1152,17 @@ struct ContentView: View {
                 .labelsHidden().frame(width: 250)
             }
             Divider().overlay(Color.white.opacity(0.06))
+            HStack {
+                RowText(title: "Aim input", detail: directMouse
+                        ? "USB motion only. Enable Input Monitoring in Setup before playing."
+                        : "Uses macOS motion for mice and trackpads. Applies next launch.")
+                Picker("Aim input", selection: $directMouse) {
+                    Text("Direct USB (IOHID)").tag(true)
+                    Text("Standard (AppKit)").tag(false)
+                }
+                .labelsHidden().frame(width: 250)
+            }
+            Divider().overlay(Color.white.opacity(0.06))
             OptionRow(title: "Smooth mouse fix",
                       detail: launcher.mouseFix == .unknown ? "Run Setup first."
                                                             : "Aim updates every frame, at any refresh rate.",
@@ -1271,6 +1297,11 @@ struct ContentView: View {
                 Button("Install TF2") { launcher.installTF2() }
                     .buttonStyle(SmallButtonStyle()).disabled(launcher.steam == .stopped)
             }
+            HStack {
+                RowText(title: "Input Monitoring", detail: "Only Direct USB needs this. Allow tf2mt Session when macOS asks.")
+                Button("Request access") { launcher.requestInputMonitoring() }
+                    .buttonStyle(SmallButtonStyle()).disabled(launcher.setupRunning)
+            }
             if !launcher.setupLog.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(Array(launcher.setupLog.suffix(14).enumerated()), id: \.offset) { _, line in
@@ -1314,7 +1345,7 @@ struct ContentView: View {
         let canPlay = !launcher.tf2Running && !launcher.launching && launcher.readyToPlay
         return Button {
             launcher.play(pacing: Pacing(raw: pacingRaw), hud: metalHUD, friendsOffline: friendsOffline,
-                          metalRenderer: metalRenderer, frameLog: frameLog, steamOverlay: steamOverlay && !metalRenderer, rubikon: rubikon, micUID: micUID, extraArgs: extraArgs)
+                          metalRenderer: metalRenderer, directMouse: directMouse, frameLog: frameLog, steamOverlay: steamOverlay && !metalRenderer, rubikon: rubikon, micUID: micUID, extraArgs: extraArgs)
         } label: {
             HStack(spacing: 12) {
                 if launcher.launching { ProgressView().controlSize(.small).tint(.white) }
