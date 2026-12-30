@@ -18,13 +18,20 @@ guard !args.isEmpty else { finish(2) }
 
 // This helper is the responsible application for Wine under macOS privacy
 // controls. Only a deliberate Setup action may open the permission dialog.
-if args == ["--request-input-monitoring"] {
-    finish(CGPreflightListenEventAccess() || CGRequestListenEventAccess() ? 0 : 77)
+// The app is signed ad hoc, so macOS ties the permission to this exact build: after an update access is refused, while
+// System Settings can still show the old entry as on. Drop our own stale entry first, then ask.
+func requestInputMonitoring() -> Bool {
+    if CGPreflightListenEventAccess() { return true }
+    let reset = Process()
+    reset.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+    reset.arguments = ["reset", "ListenEvent", Bundle.main.bundleIdentifier ?? "local.tf2mt.session"]
+    reset.standardOutput = FileHandle.nullDevice; reset.standardError = FileHandle.nullDevice
+    if (try? reset.run()) != nil { reset.waitUntilExit() }
+    return CGRequestListenEventAccess()
 }
+if args == ["--request-input-monitoring"] { finish(requestInputMonitoring() ? 0 : 77) }
 let script = URL(fileURLWithPath: args[0]).lastPathComponent
-if script == "setup.sh" && env["TF2MT_RAWMOUSE"] == "1" && !CGPreflightListenEventAccess() {
-    _ = CGRequestListenEventAccess()
-}
+if script == "setup.sh" && env["TF2MT_RAWMOUSE"] == "1" { _ = requestInputMonitoring() }
 if script == "play.sh" && env["TF2MT_RAWMOUSE"] == "1" && !CGPreflightListenEventAccess() {
     finish(77)
 }

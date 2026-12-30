@@ -230,6 +230,13 @@ struct Pacing: Hashable, Identifiable {
 
 var displayRefreshHz: Int { max(NSScreen.main?.maximumFramesPerSecond ?? 60, 30) }
 var displayName: String { NSScreen.main?.localizedName ?? "Display" }
+/// Height of the strip beside the camera on the main display (where TF2 opens), in points; 0 without a notch.
+var notchInset: Int { Int((NSScreen.screens.first?.safeAreaInsets.top ?? 0).rounded(.up)) }
+/// TF2_BELOW_NOTCH for scripts/tf2.sh: "<width>x<height>+<inset>", empty when the main display has no notch.
+var belowNotchArea: String {
+    guard notchInset > 0, let f = NSScreen.screens.first?.frame else { return "" }
+    return "\(Int(f.width))x\(Int(f.height))+\(notchInset)"
+}
 
 // MARK: - model
 
@@ -409,12 +416,13 @@ final class Launcher: ObservableObject {
 
     // MARK: setup
 
-    private static let permissionHelp = "Allow tf2mt Session in System Settings → Privacy & Security → Input Monitoring, or choose Standard aim input."
+    private static let permissionHelp = "Direct USB aim needs Input Monitoring: Setup → Request access (again after a tf2mt update), or choose Standard aim input."
 
     func requestInputMonitoring() {
         guard SessionRunner.available, SessionRunner.run(["--request-input-monitoring"], onExit: { code in
             Task { @MainActor in
-                self.message = code == 0 ? "Input Monitoring is enabled." : Self.permissionHelp
+                self.message = code == 0 ? "Input Monitoring is enabled."
+                    : "Switch on tf2mt Session in System Settings → Privacy & Security → Input Monitoring, then press Play."
             }
         }) else { message = "Could not start tf2mt Session."; return }
     }
@@ -516,7 +524,7 @@ final class Launcher: ObservableObject {
         }
     }
 
-    func play(pacing: Pacing, hud: Bool, friendsOffline: Bool, metalRenderer: Bool, directMouse: Bool, frameLog: Bool, steamOverlay: Bool, rubikon: Bool, micUID: String, extraArgs: String) {
+    func play(pacing: Pacing, hud: Bool, friendsOffline: Bool, metalRenderer: Bool, directMouse: Bool, belowNotch: Bool, frameLog: Bool, steamOverlay: Bool, rubikon: Bool, micUID: String, extraArgs: String) {
         guard !launching, !tf2Running else { return }
         refreshChecks()
         guard readyToPlay else { message = "Setup incomplete — see the Setup tab."; return }
@@ -528,6 +536,7 @@ final class Launcher: ObservableObject {
         if hud { extra["MTL_HUD_ENABLED"] = "1" }
         extra["TF2_RENDERER"] = metalRenderer ? "tf2mt" : "dxvk"
         extra["TF2MT_RAWMOUSE"] = directMouse ? "1" : "0"
+        extra["TF2_BELOW_NOTCH"] = belowNotch ? belowNotchArea : ""
         extra["TF2_FRAMELOG"] = frameLog ? "1" : "0"
         extra["TF2_STEAM_OVERLAY"] = steamOverlay ? "1" : "0"
         extra["TF2_RUBIKON"] = rubikon ? "1" : "0"   // -rubikon (Valve's experimental Source 2 physics)
@@ -965,6 +974,7 @@ struct ContentView: View {
     @AppStorage("metalHUD") private var metalHUD = false
     @AppStorage("friendsOffline") private var friendsOffline = true
     @AppStorage("directMouse") private var directMouse = false
+    @AppStorage("belowNotch") private var belowNotch = false
     @AppStorage("metalRenderer") private var metalRenderer = true
     @AppStorage("frameLog") private var frameLog = false
     @AppStorage("steamOverlay") private var steamOverlay = false
@@ -1152,9 +1162,14 @@ struct ContentView: View {
                 .labelsHidden().frame(width: 250)
             }
             Divider().overlay(Color.white.opacity(0.06))
+            OptionRow(title: "Keep the game below the notch",
+                      detail: notchInset > 0 ? "Black bar beside the camera, so it covers no part of the HUD."
+                                             : "For MacBooks with a notch. No effect on this display.",
+                      isOn: $belowNotch)
+            Divider().overlay(Color.white.opacity(0.06))
             HStack {
                 RowText(title: "Aim input", detail: directMouse
-                        ? "USB motion only. Enable Input Monitoring in Setup before playing."
+                        ? "Raw counts, no macOS pointer speed: adjust your sensitivity. Needs Setup → Request access."
                         : "Uses macOS motion for mice and trackpads. Applies next launch.")
                 Picker("Aim input", selection: $directMouse) {
                     Text("Direct USB (IOHID)").tag(true)
@@ -1298,7 +1313,7 @@ struct ContentView: View {
                     .buttonStyle(SmallButtonStyle()).disabled(launcher.steam == .stopped)
             }
             HStack {
-                RowText(title: "Input Monitoring", detail: "Only Direct USB needs this. Allow tf2mt Session when macOS asks.")
+                RowText(title: "Input Monitoring", detail: "Only for Direct USB aim. Allow tf2mt Session when macOS asks. Repeat after an update.")
                 Button("Request access") { launcher.requestInputMonitoring() }
                     .buttonStyle(SmallButtonStyle()).disabled(launcher.setupRunning)
             }
@@ -1345,7 +1360,7 @@ struct ContentView: View {
         let canPlay = !launcher.tf2Running && !launcher.launching && launcher.readyToPlay
         return Button {
             launcher.play(pacing: Pacing(raw: pacingRaw), hud: metalHUD, friendsOffline: friendsOffline,
-                          metalRenderer: metalRenderer, directMouse: directMouse, frameLog: frameLog, steamOverlay: steamOverlay && !metalRenderer, rubikon: rubikon, micUID: micUID, extraArgs: extraArgs)
+                          metalRenderer: metalRenderer, directMouse: directMouse, belowNotch: belowNotch, frameLog: frameLog, steamOverlay: steamOverlay && !metalRenderer, rubikon: rubikon, micUID: micUID, extraArgs: extraArgs)
         } label: {
             HStack(spacing: 12) {
                 if launcher.launching { ProgressView().controlSize(.small).tint(.white) }

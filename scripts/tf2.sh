@@ -74,20 +74,63 @@ apply_mic() {
 }
 [ "${TF2_TUNED:-1}" = 1 ] && apply_mic
 
+# Keep the game below the notch (issue #5; launcher setting). TF2_BELOW_NOTCH=<width>x<height>+<inset> in points, e.g.
+# 1512x982+32: the main display and its camera strip, measured by the launcher (empty: off, or a display without a notch).
+# TF2 runs as a borderless window under the strip; src/unixlib/notch.h hides the menu bar and the Dock and paints the
+# strip black. TF2 saves the size it was started with, so the player's own video mode is kept in config/notch-restore and
+# written back at the first launch without the option (only if TF2 still has our size: a mode chosen since then stays).
+# Not with the Steam Overlay option: Steam starts the game without this script's environment.
+notch_inset=""
+tf_setting() {   # a dword of TF2's saved video settings, in decimal
+  local v; v=$(awk -v k="\"$1\"=dword:" '/^\[Software\\\\Valve\\\\Source\\\\tf\\\\Settings\]/ {s=1; next} /^\[/ {s=0}
+    s && index($0, k) == 1 {print substr($0, length(k) + 1); exit}' "$WINEPREFIX/user.reg" 2>/dev/null)
+  [ -n "$v" ] && echo $((16#$v))
+}
+below_notch() {
+  local keep="$TF2_HOME/config/notch-restore" sw sh w h own_w own_h windowed noborder reg
+  w=$(tf_setting ScreenWidth); h=$(tf_setting ScreenHeight)
+  if [[ "${TF2_BELOW_NOTCH:-}" =~ ^([0-9]+)x([0-9]+)\+([0-9]+)$ ]] && [ "${BASH_REMATCH[3]}" -gt 0 ] && [ "${BASH_REMATCH[2]}" -gt $((BASH_REMATCH[3] + 480)) ] &&
+     ! { [ "${TF2_STEAM_OVERLAY:-0}" = 1 ] && [ "$renderer" = dxvk ]; }; then
+    sw=${BASH_REMATCH[1]} sh=${BASH_REMATCH[2]} notch_inset=${BASH_REMATCH[3]}
+    mkdir -p "$TF2_HOME/config"
+    # <our size> <the player's width height windowed noborder>; a fresh install has none: fullscreen at the desktop size
+    [ -f "$keep" ] && read -r own_w own_h _ < "$keep"
+    if [ ! -f "$keep" ] || [ "$w $h" != "$own_w $own_h" ]; then
+      echo "$sw $((sh - notch_inset)) ${w:-$sw} ${h:-$sh} $(tf_setting ScreenWindowed || echo 0) $(tf_setting ScreenNoBorder || echo 0)" > "$keep"
+    else   # still our size from last time: only the size can have changed (another display scaling)
+      read -r _ _ w h windowed noborder < "$keep"; echo "$sw $((sh - notch_inset)) $w $h $windowed $noborder" > "$keep"
+    fi
+    notch_args=(-windowed -noborder -w "$sw" -h $((sh - notch_inset)) -x 0 -y "$notch_inset")
+    export TF2MT_NOTCH_INSET=$notch_inset
+  elif [ -f "$keep" ]; then
+    read -r own_w own_h sw sh windowed noborder < "$keep"
+    if [ "$w $h" = "$own_w $own_h" ] && [ -n "$noborder" ]; then
+      reg="$TF2_HOME/run/video.reg"; mkdir -p "$TF2_HOME/run"
+      printf 'REGEDIT4\n\n[HKEY_CURRENT_USER\\Software\\Valve\\Source\\tf\\Settings]\n"ScreenWidth"=dword:%08x\n"ScreenHeight"=dword:%08x\n"ScreenWindowed"=dword:%08x\n"ScreenNoBorder"=dword:%08x\n' \
+        "$sw" "$sh" "$windowed" "$noborder" > "$reg"
+      "$WINE" regedit /S "Z:${reg//\//\\}" >/dev/null 2>&1 || return 0   # keep the file: try again next time
+      echo "tf2mt: video mode restored to ${sw}x$sh"
+    fi
+    rm -f "$keep"
+  fi
+}
+notch_args=()
+below_notch
+
 # Relative mouse mode (issue #2, src/unixlib/relmouse.m): while aiming, the macOS cursor stays parked, because every
 # cursor move makes macOS composite the screen and caps the game at the display refresh rate (60 fps on 60 Hz Macs).
 # Loaded into the game for both renderers (the Metal renderer also carries it in tf2mt.so). Opt out: TF2_RELMOUSE=0.
 # Exported here, not by the caller: macOS drops DYLD_* variables when it starts /bin/bash. The copy in $TF2_HOME/run
 # has no quarantine flag (a downloaded app passes it on, and macOS may then refuse to load the library).
-if [ "${TF2_RELMOUSE:-1}" != 0 ] && [ -f "$TF2MT_ROOT/build/tf2mt/relmouse.dylib" ]; then
+# The same library holds the window code for TF2_BELOW_NOTCH (src/unixlib/notch.h), so that option loads it too.
+[ "${TF2_RELMOUSE:-1}" = 0 ] && export TF2MT_RELMOUSE=0   # also keeps the copy in tf2mt.so off
+if { [ "${TF2_RELMOUSE:-1}" != 0 ] || [ -n "$notch_inset" ]; } && [ -f "$TF2MT_ROOT/build/tf2mt/relmouse.dylib" ]; then
   mkdir -p "$TF2_HOME/run"
   rm_lib="$TF2_HOME/run/relmouse.dylib"
   cmp -s "$TF2MT_ROOT/build/tf2mt/relmouse.dylib" "$rm_lib" || cp "$TF2MT_ROOT/build/tf2mt/relmouse.dylib" "$rm_lib"
   xattr -d com.apple.quarantine "$rm_lib" 2>/dev/null || true
   export DYLD_INSERT_LIBRARIES="$rm_lib${DYLD_INSERT_LIBRARIES:+:$DYLD_INSERT_LIBRARIES}"
   export TF2MT_RELMOUSE_LOG="$TF2_HOME/logs/relmouse.log"
-elif [ "${TF2_RELMOUSE:-1}" = 0 ]; then
-  export TF2MT_RELMOUSE=0   # also keeps the copy in tf2mt.so off
 fi
 : > "$TF2_HOME/logs/relmouse.log"   # this session's log only (empty when the mode is off)
 
@@ -99,6 +142,12 @@ fi
 migrate_log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$TF2_HOME/logs/migrations.log"; echo "tf2mt: $*"; }
 args=(); has_dx=0
 while [ $# -gt 0 ]; do
+  if [ -n "$notch_inset" ]; then   # our window options replace the player's own
+    case "$1" in
+      -w|-width|-h|-height|-x|-y) shift; [[ "${1:-}" =~ ^[0-9]+$ ]] && shift; continue ;;
+      -windowed|-window|-startwindowed|-full|-fullscreen|-noborder) shift; continue ;;
+    esac
+  fi
   case "$1" in
     -dxlevel|+mat_dxlevel)
       has_dx=1
@@ -120,7 +169,7 @@ fi
 # bin/x64/vphysics_rubikon.dll, 64-bit only). It loads under Wine 10 with no DLL override (imports: tier0, kernel32,
 # rpcrt4) and adds the vrn* cvars; tested 2026-11-24 on both renderers (listen server, physics props, ragdoll).
 if [ "${TF2_RUBIKON:-0}" = 1 ] && [[ " ${args[*]:-} " != *" -rubikon "* ]]; then args+=(-rubikon); fi
-set -- ${args[@]+"${args[@]}"}
+set -- ${args[@]+"${args[@]}"} ${notch_args[@]+"${notch_args[@]}"}
 
 # Steam overlay (launcher setting, TF2_STEAM_OVERLAY=1, DXVK only): Steam only injects its overlay into games it starts
 # itself, and the in-game store needs the overlay to confirm purchases. The game then inherits Steam's environment

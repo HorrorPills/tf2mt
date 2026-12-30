@@ -69,18 +69,21 @@ build/tf2mt/tf2mt.so: src/unixlib/tf2mt_unix.m src/unixlib/relmouse.m src/unixli
 
 # relative mouse mode (issue #2) for every renderer: loaded into the game with DYLD_INSERT_LIBRARIES (scripts/tf2.sh)
 relmouse: build/tf2mt/relmouse.dylib
-build/tf2mt/relmouse.dylib: src/unixlib/relmouse.m src/unixlib/rawmouse.h
+build/tf2mt/relmouse.dylib: src/unixlib/relmouse.m src/unixlib/rawmouse.h src/unixlib/notch.h
 	@mkdir -p $(@D)
 	$(UNIXCC) -O2 -Wall -fobjc-arc -DRELMOUSE_DYLIB -dynamiclib -install_name @rpath/relmouse.dylib -framework AppKit -framework ApplicationServices -framework QuartzCore -framework IOKit -o $@ $<
 	codesign -f -s - $@ >/dev/null 2>&1
 .PHONY: relmouse
 
 # issue #2 test tools (tools/bench/mouse-fps.sh, relmouse-checks.sh): display rate, HID mouse, synthetic input, image diff
-mouse-tools: build/tools/refresh build/tools/hiddrive build/tools/mousedrive build/tools/imgdiff
+mouse-tools: build/tools/refresh build/tools/hiddrive build/tools/mousedrive build/tools/imgdiff build/tools/winlist
 build/tools/refresh: tools/bench/refresh.swift
 	@mkdir -p $(@D)
 	swiftc -O -o $@ $<
 build/tools/mousedrive: tools/bench/mousedrive.swift
+	@mkdir -p $(@D)
+	swiftc -O -o $@ $<
+build/tools/winlist: tools/bench/winlist.swift   # notch-checks.sh (issue #5)
 	@mkdir -p $(@D)
 	swiftc -O -o $@ $<
 build/tools/imgdiff: tools/bench/imgdiff.swift

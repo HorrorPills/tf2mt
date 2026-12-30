@@ -194,6 +194,8 @@ static void install(const char *who)
 }
 
 #ifdef RELMOUSE_DYLIB
+#include "notch.h"
+
 // Loaded into every process the game launch starts (Wine loader, tf.exe, tf_win64.exe). Only processes that load the
 // Mac driver get the hooks; installing runs on the main thread (Wine's Cocoa thread) once its run loop is up.
 static void image_added(const struct mach_header *mh, intptr_t slide)
@@ -202,12 +204,12 @@ static void image_added(const struct mach_header *mh, intptr_t slide)
     Dl_info info;
     if (done || !dladdr(mh, &info) || !info.dli_fname || !strstr(info.dli_fname, "/winemac.so")) return;
     done = 1;
-    dispatch_async(dispatch_get_main_queue(), ^{ @autoreleasepool { install("relmouse.dylib"); } });
+    dispatch_async(dispatch_get_main_queue(), ^{ @autoreleasepool { install("relmouse.dylib"); notch_install(); } });
 }
 __attribute__((constructor)) static void relmouse_dylib_init(void)
 {
     const char *v = getenv("TF2MT_RELMOUSE");
-    if (v && v[0] == '0') return;
+    if (v && v[0] == '0' && !getenv("TF2MT_NOTCH_INSET")) return;
     _dyld_register_func_for_add_image(image_added);
 }
 #else

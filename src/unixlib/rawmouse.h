@@ -17,7 +17,8 @@ static void raw_reset(double now)
 
 static BOOL raw_suppress(void)
 {
-    // Selection lasts for this process, even while the receiver is silent.
+    // Selection lasts for this process, even while the receiver is silent. It is dropped only when raw_open cannot
+    // read any USB mouse: aim then stays on Standard, because without either source the camera would not move at all.
     return g_rel && raw_selected;
 }
 
@@ -84,11 +85,12 @@ static void raw_open(void)
     // Permission belongs to the responsible app (tf2mt Session). Never prompt
     // during gameplay, even if access was revoked after launch.
     if (!CGPreflightListenEventAccess()) {
-        tf2mt_log("rawmouse: Input Monitoring unavailable, use the launcher Setup tab\n");
+        raw_selected = NO;
+        tf2mt_log("rawmouse: Input Monitoring unavailable (launcher: Setup, Request access), Standard aim is used\n");
         return;
     }
     raw_manager = IOHIDManagerCreate(NULL, kIOHIDOptionsTypeNone);
-    if (!raw_manager) { tf2mt_log("rawmouse: manager unavailable, USB aiming disabled\n"); return; }
+    if (!raw_manager) { raw_selected = NO; tf2mt_log("rawmouse: manager unavailable, Standard aim is used\n"); return; }
     NSDictionary *match = @{@kIOHIDDeviceUsagePageKey: @(kHIDPage_GenericDesktop),
                             @kIOHIDDeviceUsageKey: @(kHIDUsage_GD_Mouse),
                             @kIOHIDTransportKey: @"USB"};
@@ -96,11 +98,13 @@ static void raw_open(void)
     IOHIDManagerRegisterInputValueCallback(raw_manager, raw_input, NULL);
     IOHIDManagerScheduleWithRunLoop(raw_manager, CFRunLoopGetMain(), kCFRunLoopCommonModes);
     IOReturn status = IOHIDManagerOpen(raw_manager, kIOHIDOptionsTypeNone);
-    if (status != kIOReturnSuccess) {
+    NSSet *mice = CFBridgingRelease(IOHIDManagerCopyDevices(raw_manager));
+    if (status != kIOReturnSuccess || !mice.count) {
+        raw_selected = NO;
         IOHIDManagerUnscheduleFromRunLoop(raw_manager, CFRunLoopGetMain(), kCFRunLoopCommonModes);
         IOHIDManagerClose(raw_manager, kIOHIDOptionsTypeNone);
         CFRelease(raw_manager);
         raw_manager = NULL;
-        tf2mt_log("rawmouse: open failed 0x%x, USB aiming unavailable\n", status);
-    } else tf2mt_log("rawmouse: waiting for USB mouse motion\n");
+        tf2mt_log("rawmouse: open 0x%x, USB mice %lu, Standard aim is used\n", status, (unsigned long)mice.count);
+    } else tf2mt_log("rawmouse: %lu USB mouse device(s), waiting for motion\n", (unsigned long)mice.count);
 }

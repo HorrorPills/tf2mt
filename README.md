@@ -37,9 +37,13 @@ The launcher updates itself when a new version is out.
 - Start TF2 from tf2mt, not from the Steam window, or the launcher's settings won't apply.
 - Logs: `~/Games/tf2/logs` (**Logs** button).
 
+### MacBooks with a notch
+
+**Game → Keep the game below the notch** starts TF2 under the camera, with a black bar beside it, so the match timer stays visible. Your own video mode comes back when you turn it off.
+
 ### Aim input
 
-Standard uses macOS mouse events. To read motion directly from a USB mouse, choose **Game → Aim input → Direct USB**, then **Setup → Request access**. Allow **tf2mt Session** in Input Monitoring. [Mouse input details](docs/mouse-input.md#direct-usb-aiming)
+Standard uses macOS mouse events. To read motion directly from a USB mouse, choose **Game → Aim input → Direct USB**, then **Setup → Request access**. Allow **tf2mt Session** in Input Monitoring (again after each tf2mt update). Direct USB ignores the macOS pointer speed, so set your in-game sensitivity again. [Mouse input details](docs/mouse-input.md#direct-usb-aiming)
 
 ## Publishing a release (maintainers)
 
