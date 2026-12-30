@@ -1151,6 +1151,9 @@ void present(uint32_t bb, std::unique_lock<std::mutex> &lk)
                   g_drains == 1 ? "probe" : "queue stuck", g_refresh_ms, (unsigned long long)g_drains);
     }
     if (!drain && layer && surf_of(bb, 0, 0, s)) {
+        // Let the GPU render while nextDrawable blocks. The final copy follows
+        // on the same Metal queue, so it needs no CPU wait for the scene.
+        submit_locked(false, nil);
         // waiting for a drawable (vsync) must not block the game thread's unix calls: drop the lock meanwhile and
         // look the back buffer up again afterwards (the object table may have grown)
         double w0 = ms_now();
@@ -1220,8 +1223,10 @@ void present(uint32_t bb, std::unique_lock<std::mutex> &lk)
     if ((g_frames + 1) % 600 == 0) {
         uint64_t n = g_gpu_n.exchange(0);
         double sum = g_gpu_ms_sum.exchange(0), mx = g_gpu_ms_max.exchange(0);
-        tf2mt_log("ledger-perf: last 600 frames: backend encode %.3f ms/frame, GPU %.3f ms/frame (max %.2f), %llu submissions\n",
-                  g_encode_ms / 600.0, n ? sum / n : 0.0, mx, (unsigned long long)n);
+        // Scene and presentation now use separate submissions. Normalize the
+        // accumulated GPU work by frames, not by command buffers.
+        tf2mt_log("ledger-perf: last 600 frames: backend encode %.3f ms/frame, GPU %.3f ms/frame (max submission %.2f), %llu submissions\n",
+                  g_encode_ms / 600.0, sum / 600.0, mx, (unsigned long long)n);
         g_encode_ms = 0;
         std::vector<float> lat; uint64_t dropped, shown_n, jumps;
         { std::lock_guard<std::mutex> g(g_lat_mu); lat.swap(g_lat_samples); dropped = g_lat_dropped; g_lat_dropped = 0;
