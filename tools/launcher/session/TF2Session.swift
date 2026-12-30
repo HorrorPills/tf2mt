@@ -5,6 +5,7 @@
 // Output (stdout+stderr) goes to $TF2MT_OUT, the exit code to $TF2MT_OUT.status; then this app exits.
 import Foundation
 import Darwin
+import CoreGraphics
 
 let env = ProcessInfo.processInfo.environment
 let args = Array(CommandLine.arguments.dropFirst())
@@ -14,6 +15,19 @@ func finish(_ code: Int32) -> Never {
     exit(code)
 }
 guard !args.isEmpty else { finish(2) }
+
+// This helper is the responsible application for Wine under macOS privacy
+// controls. Only a deliberate Setup action may open the permission dialog.
+if args == ["--request-input-monitoring"] {
+    finish(CGPreflightListenEventAccess() || CGRequestListenEventAccess() ? 0 : 77)
+}
+let script = URL(fileURLWithPath: args[0]).lastPathComponent
+if script == "setup.sh" && env["TF2MT_RAWMOUSE"] == "1" && !CGPreflightListenEventAccess() {
+    _ = CGRequestListenEventAccess()
+}
+if script == "play.sh" && env["TF2MT_RAWMOUSE"] == "1" && !CGPreflightListenEventAccess() {
+    finish(77)
+}
 var fa: posix_spawn_file_actions_t? = nil
 posix_spawn_file_actions_init(&fa)
 posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0)

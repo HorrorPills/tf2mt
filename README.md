@@ -37,6 +37,10 @@ The launcher updates itself when a new version is out.
 - Start TF2 from tf2mt, not from the Steam window, or the launcher's settings won't apply.
 - Logs: `~/Games/tf2/logs` (**Logs** button).
 
+### Aim input
+
+Standard uses macOS mouse events. To read motion directly from a USB mouse, choose **Game → Aim input → Direct USB**, then **Setup → Request access**. Allow **tf2mt Session** in Input Monitoring. [Mouse input details](docs/mouse-input.md#direct-usb-aiming)
+
 ## Publishing a release (maintainers)
 
 1. `scripts/package-runtime.sh` → `build/release/tf2mt-runtime-*.tar.xz` (+ `.sha256`) — the runtime with the
